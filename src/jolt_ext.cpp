@@ -22,6 +22,9 @@
 #include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
 #include <Jolt/Physics/Collision/TransformedShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Constraints/HingeConstraint.h>
+#include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
+#include <Jolt/Physics/Ragdoll/Ragdoll.h>
 
 #include <cstring>
 
@@ -441,6 +444,62 @@ uint32_t JPHX_Body_GetSubShapeUserData(const JPH_Body* body, JPH_SubShapeID subS
 		s = static_cast<const JPH::DecoratedShape*>(s)->GetInnerShape();
 	}
 	return 0;
+}
+
+void JPHX_RagdollSettings_SetPartMotorTorqueLimits(JPH_RagdollSettings* settings, int partIndex, float minTorque, float maxTorque) {
+	if (settings == nullptr) return;
+	JPH::RagdollSettings* s = reinterpret_cast<JPH::RagdollSettings*>(settings);
+	if (partIndex < 0 || partIndex >= static_cast<int>(s->mParts.size())) return;
+	JPH::SwingTwistConstraintSettings* st = JPH::DynamicCast<JPH::SwingTwistConstraintSettings>(s->mParts[partIndex].mToParent.GetPtr());
+	if (st == nullptr) return;
+	st->mSwingMotorSettings.SetTorqueLimits(minTorque, maxTorque);
+	st->mTwistMotorSettings.SetTorqueLimits(minTorque, maxTorque);
+}
+
+void JPHX_SwingTwistConstraint_SetMotorState(JPH_SwingTwistConstraint* constraint, JPH_MotorState swingState, JPH_MotorState twistState) {
+	if (constraint == nullptr) return;
+	JPH::SwingTwistConstraint* st = reinterpret_cast<JPH::SwingTwistConstraint*>(constraint);
+	st->SetSwingMotorState(static_cast<JPH::EMotorState>(swingState));
+	st->SetTwistMotorState(static_cast<JPH::EMotorState>(twistState));
+}
+
+void JPHX_Ragdoll_SetMotorState(JPH_Ragdoll* ragdoll, JPH_MotorState state) {
+	if (ragdoll == nullptr) return;
+	JPH::Ragdoll* r = reinterpret_cast<JPH::Ragdoll*>(ragdoll);
+	const JPH::EMotorState motor_state = static_cast<JPH::EMotorState>(state);
+	const size_t count = r->GetConstraintCount();
+	for (size_t i = 0; i < count; ++i) {
+		JPH::TwoBodyConstraint* c = r->GetConstraint(static_cast<int>(i));
+		if (c == nullptr) continue;
+		const JPH::EConstraintSubType sub = c->GetSubType();
+		if (sub == JPH::EConstraintSubType::SwingTwist) {
+			JPH::SwingTwistConstraint* st = static_cast<JPH::SwingTwistConstraint*>(c);
+			st->SetSwingMotorState(motor_state);
+			st->SetTwistMotorState(motor_state);
+		} else if (sub == JPH::EConstraintSubType::Hinge) {
+			JPH::HingeConstraint* h = static_cast<JPH::HingeConstraint*>(c);
+			h->SetMotorState(motor_state);
+		}
+	}
+}
+
+void JPHX_Ragdoll_SetMotorTorqueLimits(JPH_Ragdoll* ragdoll, float minTorque, float maxTorque) {
+	if (ragdoll == nullptr) return;
+	JPH::Ragdoll* r = reinterpret_cast<JPH::Ragdoll*>(ragdoll);
+	const size_t count = r->GetConstraintCount();
+	for (size_t i = 0; i < count; ++i) {
+		JPH::TwoBodyConstraint* c = r->GetConstraint(static_cast<int>(i));
+		if (c == nullptr) continue;
+		const JPH::EConstraintSubType sub = c->GetSubType();
+		if (sub == JPH::EConstraintSubType::SwingTwist) {
+			JPH::SwingTwistConstraint* st = static_cast<JPH::SwingTwistConstraint*>(c);
+			st->GetSwingMotorSettings().SetTorqueLimits(minTorque, maxTorque);
+			st->GetTwistMotorSettings().SetTorqueLimits(minTorque, maxTorque);
+		} else if (sub == JPH::EConstraintSubType::Hinge) {
+			JPH::HingeConstraint* h = static_cast<JPH::HingeConstraint*>(c);
+			h->GetMotorSettings().SetTorqueLimits(minTorque, maxTorque);
+		}
+	}
 }
 
 } // extern "C"
