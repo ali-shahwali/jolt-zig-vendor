@@ -92,6 +92,21 @@ JPH_CAPI void JPHX_CharacterVirtual_SetInnerBodyShape(JPH_CharacterVirtual* char
 /* The sub shape user data at `subShapeID` of a compound shape (the part index), else 0. */
 JPH_CAPI uint32_t JPHX_Body_GetSubShapeUserData(const JPH_Body* body, JPH_SubShapeID subShapeID);
 
+/* Sets the swing and twist motor torque limits (N*m) on a ragdoll part's SwingTwistConstraint
+ * settings (joltc's JPH_RagdollSettings_SetPartToParent omits torque limits). Call after
+ * JPH_RagdollSettings_SetPartToParent. */
+JPH_CAPI void JPHX_RagdollSettings_SetPartMotorTorqueLimits(JPH_RagdollSettings* settings, int partIndex, float minTorque, float maxTorque);
+
+/* Sets the swing and twist motor states on a SwingTwistConstraint (joltc omits these setters). */
+JPH_CAPI void JPHX_SwingTwistConstraint_SetMotorState(JPH_SwingTwistConstraint* constraint, JPH_MotorState swingState, JPH_MotorState twistState);
+
+/* Sets the motor state of every constraint in a ragdoll (e.g. JPH_MotorState_Off to relax limp
+ * in place without recreating the ragdoll). */
+JPH_CAPI void JPHX_Ragdoll_SetMotorState(JPH_Ragdoll* ragdoll, JPH_MotorState state);
+
+/* Sets the motor torque limits (N*m) on every constraint in a live ragdoll. */
+JPH_CAPI void JPHX_Ragdoll_SetMotorTorqueLimits(JPH_Ragdoll* ragdoll, float minTorque, float maxTorque);
+
 #ifdef __cplusplus
 }
 #endif
