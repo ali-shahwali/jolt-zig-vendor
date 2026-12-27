@@ -18,6 +18,17 @@
             .url = "git+https://codeberg.org/ziglang/translate-c?ref=zig-0.17.x#cfac21f3199b2b02ce3fd7db652aa456421fe4ab",
             .hash = "translate_c-2.0.2-Q_BUWvBNBwDnyehSiuAJmdFcMYHYGA-Jc3KiYdrV2Dqx",
         },
+        // Only a `wasm32-wasi` build from source uses these two. The sysroot must have the LLVM version of Zig.
+        .wasi_sysroot = .{
+            .url = "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-33/wasi-sysroot-33.0%2Bm.tar.gz",
+            .hash = "N-V-__8AAMsjzBj1p5YA9HjuK6CAPqKP7O08_UQdEiZ8LkuT",
+            .lazy = true,
+        },
+        .simde = .{
+            .url = "https://github.com/simd-everywhere/simde/releases/download/v0.8.4/simde-amalgamated-0.8.4.tar.xz",
+            .hash = "N-V-__8AAJub7QFMntIkcIzPN0eMy_ny_kQEzKZiGJhXjUWf",
+            .lazy = true,
+        },
         // prebuilt begin
         .prebuilt_aarch64_linux_debug = .{
             .url = "https://github.com/ali-shahwali/jolt-zig-vendor/releases/download/r4/joltc-aarch64-linux-debug.tar.gz",

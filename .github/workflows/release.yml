@@ -35,6 +35,7 @@ jobs:
           - x86_64-linux-gnu
           - aarch64-windows-gnu
           - x86_64-windows-gnu
+          - wasm32-wasi
         mode: [debug, release]
     steps:
       - uses: actions/checkout@v4

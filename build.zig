@@ -1,5 +1,8 @@
 //! Exposes JoltPhysics, joltc (C API) and its extensions (JPHX_*) to Zig as the `jolt` module (translate-c).
 //! The static library comes prebuilt from this repository's releases. It builds from source only with `-Dsource`.
+//!
+//! On `wasm32-wasi` the module holds only the bindings, and the named lazy path `library` is the static library. A program
+//! with threads links in two steps, and Zig loses the code of an object that includes an archive.
 
 const std = @import("std");
 const Translator = @import("translate_c").Translator;
@@ -10,6 +13,7 @@ pub fn build(b: *std.Build) !void {
     const source = b.option(bool, "source", "Build Jolt from source instead of using a prebuilt library (default: false)") orelse false;
 
     const translate_c = b.dependency("translate_c", .{});
+    const wasi = target.result.os.tag == .wasi;
     var t: Translator = undefined;
     if (source) {
         const lib = buildLibrary(b, target, optimize) orelse return;
@@ -20,7 +24,12 @@ pub fn build(b: *std.Build) !void {
             .target = target,
             .optimize = optimize,
         });
-        t.linkLibrary(lib);
+        if (wasi) {
+            t.addIncludePath(lib.getEmittedIncludeTree());
+            b.addNamedLazyPath("library", lib.getEmittedBin());
+        } else {
+            t.linkLibrary(lib);
+        }
     } else if (prebuiltName(b, target, optimize)) |name| {
         const prebuilt = b.lazyDependency(name, .{}) orelse return;
         // The header comes from the same release as the library, so the bindings match the binary.
@@ -32,8 +41,13 @@ pub fn build(b: *std.Build) !void {
         });
         t.addIncludePath(prebuilt.path("include"));
         const result = target.result;
-        t.mod.addObjectFile(prebuilt.path(b.fmt("lib/{s}joltc{s}", .{ result.libPrefix(), result.staticLibSuffix() })));
-        t.mod.link_libcpp = true;
+        const library = prebuilt.path(b.fmt("lib/{s}joltc{s}", .{ result.libPrefix(), result.staticLibSuffix() }));
+        if (wasi) {
+            b.addNamedLazyPath("library", library);
+        } else {
+            t.mod.addObjectFile(library);
+            t.mod.link_libcpp = true;
+        }
     } else {
         // Configure still succeeds, so steps that do not use the module keep working.
         const fail = b.addFail(b.fmt(
@@ -78,6 +92,7 @@ fn prebuiltName(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.b
     switch (result.os.tag) {
         .macos => {},
         .linux, .windows => if (result.abi != .gnu) return null,
+        .wasi => if (result.cpu.arch != .wasm32) return null,
         else => return null,
     }
     const mode = switch (optimize) {
@@ -103,30 +118,36 @@ fn buildLibrary(
     if (jolt == null) return null;
     if (joltc == null) return null;
 
+    const wasi = target.result.os.tag == .wasi;
     const lib = b.addLibrary(.{
         .name = "joltc",
         .linkage = .static,
         .root_module = b.createModule(.{
-            .target = target,
+            .target = if (wasi) wasiThreadsTarget(b, target, optimize) else target,
             .optimize = optimize,
-            .link_libc = true,
-            .link_libcpp = true,
+            // On WASI the headers come from the sysroot: Zig's own C and C++ libraries have no threads there.
+            .link_libc = !wasi,
+            .link_libcpp = !wasi,
+            .single_threaded = false,
         }),
     });
     const mod = lib.root_module;
+    if (wasi) if (!addWasiHeaders(b, mod)) return null;
     mod.addIncludePath(jolt.?.path(""));
     mod.addIncludePath(joltc.?.path("include"));
 
     for (abi_defines) |d| mod.addCMacro(d[0], d[1]);
     if (optimize == .debug) mod.addCMacro("JPH_ENABLE_ASSERTS", "1") else mod.addCMacro("NDEBUG", "1");
 
-    const flags: []const []const u8 = &.{
+    const common_flags = [_][]const u8{
         "-std=c++17",
         "-fno-rtti",
         // Jolt relies on precise IEEE math for determinism; keep FMA contraction off like CMake does.
         "-ffp-contract=off",
         "-fno-sanitize=undefined",
     };
+    // Jolt does not throw. Without exceptions the library links with either C++ library of the sysroot.
+    const flags: []const []const u8 = if (wasi) &(common_flags ++ .{"-fno-exceptions"}) else &common_flags;
 
     const sources = collectJoltSources(b, jolt.?) catch |err| std.debug.panic("cannot list Jolt sources: {t}", .{err});
     mod.addCSourceFiles(.{ .root = jolt.?.path("Jolt"), .files = sources, .flags = flags });
@@ -138,6 +159,48 @@ fn buildLibrary(
     lib.installHeader(joltc.?.path("include/joltc.h"), "joltc.h");
     lib.installHeader(b.path("src/jolt_ext.h"), "jolt_ext.h");
     return lib;
+}
+
+/// `target` with the CPU features of a WASI program with shared memory, and SIMD.
+fn wasiThreadsTarget(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+) std.Build.ResolvedTarget {
+    var query = target.query;
+    query.cpu_features_add.addFeatureSet(std.Target.wasm.featureSet(&.{ .atomics, .bulk_memory }));
+    // Without optimization, SIMDe is slower than Jolt's plain code. The results are the same.
+    if (optimize != .debug) query.cpu_features_add.addFeature(@backingInt(std.Target.wasm.Feature.simd128));
+    return b.resolveTargetQuery(query);
+}
+
+/// Adds the headers of the wasi-sdk sysroot with threads, and SSE on WebAssembly SIMD. False until they are fetched.
+fn addWasiHeaders(b: *std.Build, mod: *std.Build.Module) bool {
+    const sysroot = b.lazyDependency("wasi_sysroot", .{});
+    const simde = b.lazyDependency("simde", .{});
+    if (sysroot == null) return false;
+    if (simde == null) return false;
+
+    // Jolt includes this header for its SSE code. It knows WebAssembly only by `__EMSCRIPTEN__`, but then SIMDe includes a
+    // header of Emscripten.
+    const immintrin = b.addWriteFiles().add("immintrin.h",
+        \\#pragma once
+        \\#pragma push_macro("__EMSCRIPTEN__")
+        \\#undef __EMSCRIPTEN__
+        \\#define SIMDE_ENABLE_NATIVE_ALIASES
+        \\#include "x86/sse4.2.h"
+        \\#pragma pop_macro("__EMSCRIPTEN__")
+        \\
+    );
+    mod.addCMacro("__EMSCRIPTEN__", "1");
+    mod.addIncludePath(immintrin.dirname());
+    mod.addIncludePath(simde.?.path(""));
+
+    // The C++ headers wrap the C headers, so they come first.
+    mod.addIncludePath(sysroot.?.path("include/wasm32-wasip1-threads/noeh/c++/v1"));
+    mod.addIncludePath(sysroot.?.path("include/wasm32-wasip1-threads"));
+    mod.addCMacro("_REENTRANT", "1");
+    return true;
 }
 
 /// Every .cpp under Jolt/, except the GPU compute backends and their shader wrappers which need
